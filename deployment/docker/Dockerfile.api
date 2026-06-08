@@ -1,0 +1,24 @@
+# deployment/docker/Dockerfile.api
+# Multi-stage build — non-root user, read-only filesystem
+
+FROM python:3.11-slim AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential curl \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+COPY requirements.txt .
+RUN pip install --upgrade pip && pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
+
+FROM python:3.11-slim AS runtime
+RUN groupadd --gid 1001 supportiq && \
+    useradd --uid 1001 --gid supportiq --no-create-home --shell /sbin/nologin supportiq
+WORKDIR /app
+COPY --from=builder /wheels /wheels
+RUN pip install --no-cache-dir --no-index --find-links=/wheels /wheels/*.whl && rm -rf /wheels
+COPY src/ ./src/
+COPY config/ ./config/
+RUN chown -R supportiq:supportiq /app
+USER supportiq
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+    CMD python -c "import httpx; r=httpx.get('http://localhost:8000/api/v1/health'); r.raise_for_status()"
+CMD ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]

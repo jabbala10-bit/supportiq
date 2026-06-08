@@ -1,0 +1,190 @@
+# deployment/docker/docker-compose.yml
+# ─────────────────────────────────────────────────────────────────────────────
+# SupportIQ — Production Docker Compose Stack
+#
+# Services:
+#   ollama      — Local LLM inference (GPU)
+#   chromadb    — Vector store for knowledge base
+#   api         — FastAPI backend (2 replicas via scale)
+#   ui          — Gradio support portal
+#   prometheus  — Metrics
+#   grafana     — Dashboards
+#   jaeger      — Distributed tracing (optional)
+# ─────────────────────────────────────────────────────────────────────────────
+
+version: "3.9"
+
+services:
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: supportiq-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    networks:
+      - supportiq-internal
+
+  model-puller:
+    image: ollama/ollama:latest
+    container_name: supportiq-model-puller
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command: |
+      "ollama pull qwen2.5:7b && ollama pull nomic-embed-text && echo 'Models ready.'"
+    networks:
+      - supportiq-internal
+
+  chromadb:
+    image: chromadb/chroma:latest
+    container_name: supportiq-chromadb
+    restart: unless-stopped
+    ports:
+      - "8200:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    environment:
+      - IS_PERSISTENT=TRUE
+      - ANONYMIZED_TELEMETRY=FALSE
+      - ALLOW_RESET=FALSE
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/heartbeat"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    networks:
+      - supportiq-internal
+
+  api:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/Dockerfile.api
+    container_name: supportiq-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      ENV:             production
+      LOG_LEVEL:       INFO
+      JSON_LOGS:       "true"
+      OLLAMA_BASE_URL: http://ollama:11434
+      CHROMA_HOST:     chromadb
+      CHROMA_PORT:     8000
+      MYSQL_HOST:      ${MYSQL_HOST:?MYSQL_HOST required}
+      MYSQL_PORT:      ${MYSQL_PORT:-3306}
+      MYSQL_DATABASE:  ${MYSQL_DATABASE:-ecommerce}
+      MYSQL_USER:      ${MYSQL_USER:-supportiq_ro}
+      MYSQL_PASSWORD:  ${MYSQL_PASSWORD:?MYSQL_PASSWORD required}
+      JWT_SECRET_KEY:  ${JWT_SECRET_KEY:?JWT_SECRET_KEY required}
+    depends_on:
+      ollama:
+        condition: service_healthy
+      chromadb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - supportiq-internal
+      - supportiq-external
+
+  ui:
+    build:
+      context: ../..
+      dockerfile: deployment/docker/Dockerfile.ui
+    container_name: supportiq-ui
+    restart: unless-stopped
+    ports:
+      - "7860:7860"
+    environment:
+      API_BASE_URL: http://api:8000
+      API_TOKEN:    ${API_TOKEN:?API_TOKEN required}
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - supportiq-internal
+      - supportiq-external
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: supportiq-prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=30d"
+    networks:
+      - supportiq-internal
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: supportiq-grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD:    ${GRAFANA_PASSWORD:-changeme}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP:        "false"
+    depends_on:
+      - prometheus
+    networks:
+      - supportiq-internal
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    container_name: supportiq-jaeger
+    restart: unless-stopped
+    ports:
+      - "16686:16686"   # UI
+      - "4317:4317"     # OTLP gRPC
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    networks:
+      - supportiq-internal
+
+networks:
+  supportiq-internal:
+    driver: bridge
+    internal: true
+  supportiq-external:
+    driver: bridge
+
+volumes:
+  ollama_models:
+    name: supportiq-ollama-models
+  chroma_data:
+    name: supportiq-chroma-data
+  prometheus_data:
+    name: supportiq-prometheus-data
+  grafana_data:
+    name: supportiq-grafana-data

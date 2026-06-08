@@ -1,0 +1,35 @@
+# requirements.txt
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+python-multipart==0.0.12
+
+# AI / LLM
+langgraph==0.2.55
+langchain-core==0.3.25
+langchain-ollama==0.2.1
+langchain-community==0.3.10
+chromadb==0.5.23
+rank-bm25==0.2.2
+
+# Data validation
+pydantic==2.10.3
+pydantic-settings==2.6.1
+
+# Database
+aiomysql==0.2.0
+
+# HTTP
+httpx==0.28.1
+
+# Observability
+structlog==24.4.0
+prometheus-client==0.21.1
+opentelemetry-api==1.29.0
+opentelemetry-sdk==1.29.0
+
+# Security
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+
+# UI
+gradio==5.9.1

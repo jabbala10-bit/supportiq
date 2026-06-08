@@ -1,0 +1,44 @@
+[project]
+name            = "supportiq"
+version         = "1.0.0"
+description     = "Adaptive RAG Multi-Agent System for Customer Support Automation"
+readme          = "README.md"
+license         = {text = "Apache-2.0"}
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths    = ["tests"]
+timeout      = 120
+addopts      = ["--strict-markers", "--tb=short", "-v"]
+markers      = [
+    "unit: fast unit tests, no external services",
+    "integration: tests with mock service layer",
+    "e2e: full pipeline end-to-end tests",
+]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+omit   = ["src/ui/*", "*/migrations/*"]
+
+[tool.coverage.report]
+fail_under   = 80
+show_missing = true
+
+[tool.ruff]
+target-version = "py311"
+line-length    = 100
+select         = ["E", "F", "W", "I", "N", "UP", "S", "B", "A", "C4", "PT", "RUF"]
+ignore         = ["S101", "S105", "B008"]
+per-file-ignores = {"tests/**" = ["S", "N"]}
+
+[tool.mypy]
+python_version         = "3.11"
+strict                 = true
+ignore_missing_imports = true
+exclude                = ["tests/", "alembic/"]
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]
+skips        = ["B101"]
